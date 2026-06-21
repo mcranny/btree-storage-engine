@@ -6,7 +6,9 @@ correctness testing rather than SQL or production database features.
 
 > **Development status:** the storage foundation, point lookup, insertion with
 > node/root splitting, inclusive range scans, and rebalancing deletion are
-> implemented. SQLite differential tests are the next milestone.
+> implemented. Every put/delete is checked against both an in-memory reference
+> and a live SQLite table; randomized operation sequences are shrunk
+> automatically via proptest when a discrepancy is found.
 
 ## Current architecture
 
@@ -34,12 +36,24 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
+Run the basic example to insert 2,000 records, delete every third key, and scan
+an inclusive key range:
+
+```bash
+cargo run --example basic
+```
+
+Generate and open the API documentation with:
+
+```bash
+cargo doc --no-deps --open
+```
+
 ## Scope and limitations
 
 The current `Engine` API provides open, insert/overwrite, point lookup,
 rebalancing deletion, inclusive range scans, and explicit close. Clean
-close/reopen persistence is supported. SQLite differential validation remains
-before the v1 milestone is complete.
+close/reopen persistence is supported.
 
 The project intentionally has no SQL parser, transactions, concurrent access,
 locking, write-ahead log, mid-write crash recovery, networking, query planner,
