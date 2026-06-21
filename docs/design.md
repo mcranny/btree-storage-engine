@@ -76,10 +76,12 @@ and root contraction are returned to the persistent free list.
 
 ## Durability boundary
 
-The pager writes node pages directly and persists metadata during `flush` and
-best-effort `drop`. Clean close/reopen is supported. There is deliberately no
-atomic commit protocol: power loss between related page writes can leave an
-inconsistent file. WAL and crash recovery are outside v1.
+The pager keeps up to 64 raw pages in an LRU buffer pool. Modified frames are
+marked dirty and written back when evicted or explicitly flushed; metadata is
+then persisted before `sync_all`. Best-effort `drop` follows the same path.
+Clean close/reopen is supported. There is deliberately no atomic commit
+protocol: power loss between related page writes can leave an inconsistent
+file. WAL and crash recovery are outside v1.
 
 ## Validation strategy
 
