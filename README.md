@@ -36,6 +36,16 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
+Run the Criterion benchmark suite with:
+
+```bash
+cargo bench --bench storage
+```
+
+The suite measures sequential and randomized insertion, random point lookup,
+inclusive range scans, and alternating deletion. Results are local performance
+baselines rather than cross-engine performance claims.
+
 Run the basic example to insert 2,000 records, delete every third key, and scan
 an inclusive key range:
 
