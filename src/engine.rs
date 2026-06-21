@@ -84,6 +84,26 @@ impl Engine {
         }
     }
 
+    /// Returns all records with keys in the inclusive interval `start..=end`.
+    ///
+    /// Results are ordered by key. An empty tree, an inverted interval, or an
+    /// interval containing no records returns an empty vector.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O or corruption error when a traversed page cannot be read.
+    pub fn range(&mut self, start: i64, end: i64) -> Result<Vec<(i64, Vec<u8>)>> {
+        if start > end {
+            return Ok(Vec::new());
+        }
+        let Some(root_id) = self.pager.root() else {
+            return Ok(Vec::new());
+        };
+        let mut records = Vec::new();
+        self.scan_range(root_id, start, end, &mut records)?;
+        Ok(records)
+    }
+
     /// Flushes database metadata and all prior page writes.
     ///
     /// Dropping an engine also attempts a best-effort flush, but callers should
@@ -99,6 +119,38 @@ impl Engine {
     fn insert_non_full(&mut self, page_id: PageId, entry: Entry) -> Result<()> {
         let node = self.pager.read_node(page_id)?;
         self.insert_from_node(page_id, node, entry)
+    }
+
+    fn scan_range(
+        &mut self,
+        page_id: PageId,
+        start: i64,
+        end: i64,
+        records: &mut Vec<(i64, Vec<u8>)>,
+    ) -> Result<()> {
+        let node = self.pager.read_node(page_id)?;
+        for (index, entry) in node.entries().iter().enumerate() {
+            if entry.key() > start && node.kind() == NodeKind::Internal {
+                self.scan_range(node.children()[index], start, end, records)?;
+            }
+            if entry.key() > end {
+                return Ok(());
+            }
+            if entry.key() >= start {
+                records.push((entry.key(), entry.value().to_vec()));
+            }
+        }
+        if node.kind() == NodeKind::Internal
+            && node.entries().last().is_none_or(|entry| entry.key() < end)
+        {
+            self.scan_range(
+                *node.children().last().expect("internal node has a child"),
+                start,
+                end,
+                records,
+            )?;
+        }
+        Ok(())
     }
 
     fn insert_from_node(&mut self, page_id: PageId, node: Node, entry: Entry) -> Result<()> {
