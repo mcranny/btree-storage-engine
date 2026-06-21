@@ -15,7 +15,7 @@ correctness testing rather than SQL or production database features.
 ```mermaid
 flowchart TD
     Engine["Engine open, put, get, delete, range, and close"] --> Node["Validated node model"]
-    Node --> Pager["Write-through pager"]
+    Node --> Pager["Bounded LRU buffer pool"]
     Pager --> File["Single fixed-page database file"]
     Pager --> Free["Persistent free-page list"]
 ```
@@ -67,8 +67,8 @@ close/reopen persistence is supported.
 
 The project intentionally has no SQL parser, transactions, concurrent access,
 locking, write-ahead log, mid-write crash recovery, networking, query planner,
-or secondary indexes. The write-through pager is designed for clarity, not
-performance. A bounded LRU buffer pool is a possible v2 extension.
+or secondary indexes. The pager uses a bounded 64-page LRU cache with
+write-back of dirty pages during eviction and explicit flush.
 
 ## License
 
