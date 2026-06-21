@@ -4,15 +4,15 @@ A minimal disk-backed B-tree key-value storage engine written in Rust. The
 project focuses on explicit page layout, persistence, tree invariants, and
 correctness testing rather than SQL or production database features.
 
-> **Development status:** the storage foundation, point lookup, and insertion
-> with node/root splitting are implemented. Deletion, range scans, and SQLite
-> differential tests are the next milestones.
+> **Development status:** the storage foundation, point lookup, insertion with
+> node/root splitting, and inclusive range scans are implemented. Deletion and
+> SQLite differential tests are the next milestones.
 
 ## Current architecture
 
 ```mermaid
 flowchart TD
-    Engine["Engine open, put, get, and close"] --> Node["Validated node model"]
+    Engine["Engine open, put, get, range, and close"] --> Node["Validated node model"]
     Node --> Pager["Write-through pager"]
     Pager --> File["Single fixed-page database file"]
     Pager --> Free["Persistent free-page list"]
