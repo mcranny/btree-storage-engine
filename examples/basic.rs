@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use btree_storage_engine::Engine;
+use btree_storage_engine::{Durability, Engine};
 
 struct Cleanup(PathBuf);
 
@@ -22,7 +22,7 @@ fn main() {
         std::process::id()
     ));
     let _cleanup = Cleanup(path.clone());
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
 
     for key in 0_i64..2_000 {
         engine

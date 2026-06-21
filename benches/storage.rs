@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use btree_storage_engine::Engine;
+use btree_storage_engine::{Durability, Engine};
 use criterion::{BatchSize, BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 
 fn bench_path(name: &str) -> PathBuf {
@@ -32,7 +32,7 @@ fn shuffled_keys(count: i64) -> Vec<i64> {
 
 fn populated_engine(name: &str, count: i64) -> (Engine, PathBuf) {
     let path = bench_path(name);
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0..count {
         engine.put(key, key.to_be_bytes().to_vec()).unwrap();
     }
@@ -50,7 +50,10 @@ fn benchmark_insert(c: &mut Criterion) {
                 b.iter_batched(
                     || {
                         let path = bench_path("insert");
-                        (Engine::open(&path).unwrap(), path)
+                        (
+                            Engine::open_with_durability(&path, Durability::Deferred).unwrap(),
+                            path,
+                        )
                     },
                     |(mut engine, path)| {
                         for key in 0..count {
@@ -69,7 +72,10 @@ fn benchmark_insert(c: &mut Criterion) {
             b.iter_batched(
                 || {
                     let path = bench_path("random-insert");
-                    (Engine::open(&path).unwrap(), path)
+                    (
+                        Engine::open_with_durability(&path, Durability::Deferred).unwrap(),
+                        path,
+                    )
                 },
                 |(mut engine, path)| {
                     for &key in &keys {

@@ -17,6 +17,7 @@ flowchart TD
     Engine["Engine open, put, get, delete, range, and close"] --> Node["Validated node model"]
     Node --> Pager["Bounded LRU buffer pool"]
     Pager --> File["Single fixed-page database file"]
+    Pager --> WAL["Redo write-ahead log"]
     Pager --> Free["Persistent free-page list"]
 ```
 
@@ -65,10 +66,13 @@ The current `Engine` API provides open, insert/overwrite, point lookup,
 rebalancing deletion, inclusive range scans, and explicit close. Clean
 close/reopen persistence is supported.
 
-The project intentionally has no SQL parser, transactions, concurrent access,
-locking, write-ahead log, mid-write crash recovery, networking, query planner,
-or secondary indexes. The pager uses a bounded 64-page LRU cache with
-write-back of dirty pages during eviction and explicit flush.
+The project intentionally has no SQL parser, multi-operation transactions,
+concurrent access, locking, networking, query planner, or secondary indexes.
+Each `put` or `delete` is one atomic transaction backed by a checksummed redo
+WAL. `Engine::open` synchronizes each commit before checkpointing dirty pages;
+`Durability::Deferred` is available for bulk workloads that only require a
+successful `close` as their durability boundary. The pager uses a bounded
+64-page LRU cache.
 
 ## License
 

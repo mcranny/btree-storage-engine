@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use btree_storage_engine::{Engine, MAX_KEYS, MIN_DEGREE, NodeKind, Pager};
+use btree_storage_engine::{Durability, Engine, MAX_KEYS, MIN_DEGREE, NodeKind, Pager};
 
 fn test_path(name: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -26,7 +26,7 @@ fn expected_rows(key_count: usize, omitted: Option<i64>) -> Vec<(i64, Vec<u8>)> 
 #[test]
 fn split_boundary_exact_and_one_past() {
     let path = test_path("split-boundary");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0..MAX_KEYS {
         let key = i64::try_from(key).unwrap();
         engine.put(key, key.to_be_bytes().to_vec()).unwrap();
@@ -51,7 +51,7 @@ fn split_boundary_exact_and_one_past() {
 #[test]
 fn deleting_only_key_empties_root() {
     let path = test_path("empty-root");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     engine.put(7, b"seven".to_vec()).unwrap();
     assert!(engine.delete(7).unwrap());
     engine.close().unwrap();
@@ -66,7 +66,7 @@ fn deleting_only_key_empties_root() {
 fn cascading_merge_spans_multiple_levels() {
     let path = test_path("cascading-merge");
     let key_count = (MAX_KEYS + 1).pow(3);
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0..key_count {
         let key = i64::try_from(key).unwrap();
         engine.put(key, key.to_be_bytes().to_vec()).unwrap();
@@ -87,7 +87,7 @@ fn cascading_merge_spans_multiple_levels() {
     assert_eq!(grandchild_sibling.entries().len(), MIN_DEGREE - 1);
     drop(pager);
 
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     assert!(engine.delete(0).unwrap());
     assert_eq!(
         engine.range(i64::MIN, i64::MAX).unwrap(),
@@ -100,7 +100,7 @@ fn cascading_merge_spans_multiple_levels() {
 #[test]
 fn range_scan_no_matches_in_nonempty_tree() {
     let path = test_path("empty-range");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in (0_i64..100).chain(1_000..1_100) {
         engine.put(key, key.to_be_bytes().to_vec()).unwrap();
     }
@@ -113,7 +113,7 @@ fn range_scan_no_matches_in_nonempty_tree() {
 fn range_scan_spans_three_internal_levels() {
     let path = test_path("three-internal-levels");
     let key_count = (MAX_KEYS + 1).pow(3);
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0..key_count {
         let key = i64::try_from(key).unwrap();
         engine.put(key, key.to_be_bytes().to_vec()).unwrap();

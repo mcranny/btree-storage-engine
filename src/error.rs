@@ -16,6 +16,8 @@ pub enum Error {
     InvalidNode(String),
     /// A caller referenced a page outside the database file.
     InvalidPageId(u64),
+    /// One atomic operation dirtied more pages than the buffer pool can hold.
+    TransactionTooLarge { pages: usize, maximum: usize },
 }
 
 impl Display for Error {
@@ -31,6 +33,10 @@ impl Display for Error {
             }
             Self::InvalidNode(message) => write!(f, "invalid node: {message}"),
             Self::InvalidPageId(page_id) => write!(f, "invalid page id {page_id}"),
+            Self::TransactionTooLarge { pages, maximum } => write!(
+                f,
+                "transaction requires {pages} dirty pages; buffer pool holds {maximum}"
+            ),
         }
     }
 }

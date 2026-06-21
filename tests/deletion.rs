@@ -3,7 +3,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use btree_storage_engine::Engine;
+use btree_storage_engine::{Durability, Engine};
 
 fn test_path(name: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -28,7 +28,7 @@ fn assert_matches(engine: &mut Engine, expected: &BTreeMap<i64, Vec<u8>>) {
 #[test]
 fn empty_missing_and_single_record_deletes_report_their_outcome() {
     let path = test_path("edges");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     assert!(!engine.delete(7).unwrap());
     engine.put(7, b"seven".to_vec()).unwrap();
     assert!(!engine.delete(8).unwrap());
@@ -38,7 +38,7 @@ fn empty_missing_and_single_record_deletes_report_their_outcome() {
     assert!(engine.range(i64::MIN, i64::MAX).unwrap().is_empty());
     engine.close().unwrap();
 
-    let mut reopened = Engine::open(&path).unwrap();
+    let mut reopened = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     assert!(reopened.range(i64::MIN, i64::MAX).unwrap().is_empty());
     reopened.close().unwrap();
     fs::remove_file(path).unwrap();
@@ -48,7 +48,7 @@ fn empty_missing_and_single_record_deletes_report_their_outcome() {
 fn deletion_rebalances_multi_level_tree_and_survives_reopen() {
     let path = test_path("multi-level");
     let mut expected = BTreeMap::new();
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0_i64..2_000 {
         let value = key.to_be_bytes().to_vec();
         engine.put(key, value.clone()).unwrap();
@@ -64,7 +64,7 @@ fn deletion_rebalances_multi_level_tree_and_survives_reopen() {
     }
     engine.close().unwrap();
 
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     assert_matches(&mut engine, &expected);
     for key in (1_i64..2_000).rev().step_by(2) {
         assert!(engine.delete(key).unwrap());
@@ -81,7 +81,7 @@ fn deletion_rebalances_multi_level_tree_and_survives_reopen() {
 #[test]
 fn randomized_operations_match_an_ordered_reference_map() {
     let path = test_path("randomized");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     let mut expected = BTreeMap::new();
     let mut state = 0xd1b5_4a32_d192_ed03_u64;
 
@@ -112,14 +112,14 @@ fn randomized_operations_match_an_ordered_reference_map() {
 #[test]
 fn merged_pages_are_reused_by_later_insertions() {
     let path = test_path("page-reuse");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0_i64..1_000 {
         engine.put(key, vec![1]).unwrap();
     }
     engine.close().unwrap();
     let initial_length = fs::metadata(&path).unwrap().len();
 
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0_i64..1_000 {
         assert!(engine.delete(key).unwrap());
     }
