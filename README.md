@@ -5,14 +5,14 @@ project focuses on explicit page layout, persistence, tree invariants, and
 correctness testing rather than SQL or production database features.
 
 > **Development status:** the storage foundation, point lookup, insertion with
-> node/root splitting, and inclusive range scans are implemented. Deletion and
-> SQLite differential tests are the next milestones.
+> node/root splitting, inclusive range scans, and rebalancing deletion are
+> implemented. SQLite differential tests are the next milestone.
 
 ## Current architecture
 
 ```mermaid
 flowchart TD
-    Engine["Engine open, put, get, range, and close"] --> Node["Validated node model"]
+    Engine["Engine open, put, get, delete, range, and close"] --> Node["Validated node model"]
     Node --> Pager["Write-through pager"]
     Pager --> File["Single fixed-page database file"]
     Pager --> Free["Persistent free-page list"]
@@ -36,9 +36,10 @@ cargo clippy --all-targets --all-features -- -D warnings
 
 ## Scope and limitations
 
-The current `Engine` API provides open, insert/overwrite, point lookup, and
-explicit close. V1 will additionally provide full rebalancing deletion and
-inclusive range scans with clean close/reopen persistence.
+The current `Engine` API provides open, insert/overwrite, point lookup,
+rebalancing deletion, inclusive range scans, and explicit close. Clean
+close/reopen persistence is supported. SQLite differential validation remains
+before the v1 milestone is complete.
 
 The project intentionally has no SQL parser, transactions, concurrent access,
 locking, write-ahead log, mid-write crash recovery, networking, query planner,
