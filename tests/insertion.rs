@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use btree_storage_engine::{Engine, Error, MAX_VALUE_SIZE};
+use btree_storage_engine::{Durability, Engine, Error, MAX_VALUE_SIZE};
 
 fn test_path(name: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -19,7 +19,7 @@ fn test_path(name: &str) -> PathBuf {
 fn inserts_split_nodes_and_survive_reopen() {
     let path = test_path("ascending");
     {
-        let mut engine = Engine::open(&path).unwrap();
+        let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
         for key in 0_i64..500 {
             engine
                 .put(key, format!("value-{key}").into_bytes())
@@ -28,7 +28,7 @@ fn inserts_split_nodes_and_survive_reopen() {
         engine.close().unwrap();
     }
 
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in 0_i64..500 {
         assert_eq!(
             engine.get(key).unwrap(),
@@ -44,7 +44,7 @@ fn inserts_split_nodes_and_survive_reopen() {
 #[test]
 fn descending_inserts_and_duplicate_overwrites_are_correct() {
     let path = test_path("descending");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in (0_i64..300).rev() {
         engine.put(key, key.to_le_bytes().to_vec()).unwrap();
     }
@@ -66,7 +66,7 @@ fn descending_inserts_and_duplicate_overwrites_are_correct() {
 #[test]
 fn maximum_value_is_accepted_and_oversized_value_is_rejected() {
     let path = test_path("value-size");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     engine.put(1, vec![7; MAX_VALUE_SIZE]).unwrap();
     assert!(matches!(
         engine.put(2, vec![8; MAX_VALUE_SIZE + 1]),
@@ -91,7 +91,7 @@ fn mixed_deterministic_order_preserves_every_record() {
         keys.swap(index, other);
     }
 
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in keys {
         engine.put(key, key.to_be_bytes().to_vec()).unwrap();
     }

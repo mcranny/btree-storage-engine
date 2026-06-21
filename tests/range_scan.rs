@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use btree_storage_engine::Engine;
+use btree_storage_engine::{Durability, Engine};
 
 fn test_path(name: &str) -> PathBuf {
     let nonce = SystemTime::now()
@@ -18,7 +18,7 @@ fn test_path(name: &str) -> PathBuf {
 #[test]
 fn range_scan_is_inclusive_and_ordered_across_many_nodes() {
     let path = test_path("ordered");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     for key in (0_i64..500).rev() {
         engine.put(key, key.to_be_bytes().to_vec()).unwrap();
     }
@@ -36,7 +36,7 @@ fn range_scan_is_inclusive_and_ordered_across_many_nodes() {
 #[test]
 fn range_scan_handles_empty_missing_and_inverted_intervals() {
     let path = test_path("edges");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     assert!(engine.range(i64::MIN, i64::MAX).unwrap().is_empty());
     for key in [-10_i64, 0, 10] {
         engine.put(key, key.to_le_bytes().to_vec()).unwrap();

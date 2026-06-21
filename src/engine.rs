@@ -3,6 +3,15 @@ use std::path::Path;
 use crate::format::{MAX_KEYS, MIN_DEGREE};
 use crate::{Entry, Node, NodeKind, PageId, Pager, Result};
 
+/// When committed mutations are synchronized to stable storage.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Durability {
+    /// Synchronize the WAL before checkpointing every mutation.
+    Immediate,
+    /// Defer synchronization until [`Engine::close`] for bulk and test workloads.
+    Deferred,
+}
+
 /// A single-process handle to a disk-backed B-tree database.
 ///
 /// The engine supports point lookup, insertion, deletion, inclusive range
@@ -20,8 +29,20 @@ impl Engine {
     /// Returns an I/O error when the file cannot be opened or initialized, and
     /// a format error when an existing file is malformed or unsupported.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        Self::open_with_durability(path, Durability::Immediate)
+    }
+
+    /// Opens a database with an explicit synchronization policy.
+    ///
+    /// Deferred durability preserves logical transaction boundaries but only
+    /// guarantees persistence after a successful [`Engine::close`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same I/O and format errors as [`Engine::open`].
+    pub fn open_with_durability(path: impl AsRef<Path>, durability: Durability) -> Result<Self> {
         Ok(Self {
-            pager: Pager::open(path)?,
+            pager: Pager::open_with_durability(path, durability == Durability::Immediate)?,
         })
     }
 
@@ -62,6 +83,17 @@ impl Engine {
     /// I/O, corruption, or structural error if the tree cannot be updated.
     pub fn put(&mut self, key: i64, value: impl Into<Vec<u8>>) -> Result<()> {
         let entry = Entry::new(key, value)?;
+        self.pager.begin_transaction()?;
+        match self.put_entry(entry) {
+            Ok(()) => self.pager.commit_transaction(),
+            Err(error) => {
+                self.pager.rollback_transaction();
+                Err(error)
+            }
+        }
+    }
+
+    fn put_entry(&mut self, entry: Entry) -> Result<()> {
         let Some(root_id) = self.pager.root() else {
             let root_id = self.pager.allocate_page()?;
             let root = Node::new(NodeKind::Leaf, None, vec![entry], vec![])?;
@@ -117,6 +149,23 @@ impl Engine {
     /// Returns an I/O, corruption, or structural error if the tree cannot be
     /// read or rebalanced.
     pub fn delete(&mut self, key: i64) -> Result<bool> {
+        if self.pager.root().is_none() {
+            return Ok(false);
+        }
+        self.pager.begin_transaction()?;
+        match self.delete_key(key) {
+            Ok(removed) => {
+                self.pager.commit_transaction()?;
+                Ok(removed)
+            }
+            Err(error) => {
+                self.pager.rollback_transaction();
+                Err(error)
+            }
+        }
+    }
+
+    fn delete_key(&mut self, key: i64) -> Result<bool> {
         let Some(root_id) = self.pager.root() else {
             return Ok(false);
         };
@@ -146,8 +195,8 @@ impl Engine {
     /// # Errors
     ///
     /// Returns an I/O error when data cannot be written or synchronized.
-    pub fn close(mut self) -> Result<()> {
-        self.pager.flush()
+    pub fn close(self) -> Result<()> {
+        self.pager.close()
     }
 
     fn insert_non_full(&mut self, page_id: PageId, entry: Entry) -> Result<()> {

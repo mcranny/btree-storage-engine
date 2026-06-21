@@ -77,11 +77,18 @@ and root contraction are returned to the persistent free list.
 ## Durability boundary
 
 The pager keeps up to 64 raw pages in an LRU buffer pool. Modified frames are
-marked dirty and written back when evicted or explicitly flushed; metadata is
-then persisted before `sync_all`. Best-effort `drop` follows the same path.
-Clean close/reopen is supported. There is deliberately no atomic commit
-protocol: power loss between related page writes can leave an inconsistent
-file. WAL and crash recovery are outside v1.
+marked dirty during one `put` or `delete`. Commit writes checksummed full-page
+after-images, including metadata, to a redo WAL. The default immediate
+durability mode synchronizes that WAL before any dirty database page is
+checkpointed, then synchronizes the database and clears the WAL. Startup
+discards incomplete uncommitted WAL data and idempotently replays a complete
+committed transaction, including after a crash during checkpoint. Clean close
+removes the empty WAL sidecar. Deferred durability skips per-operation
+synchronization for bulk and test workloads and makes successful close the
+durability boundary.
+
+Atomicity is limited to one public mutation call. There is no transaction API,
+isolation between handles, undo logging, or grouping of multiple operations.
 
 ## Validation strategy
 

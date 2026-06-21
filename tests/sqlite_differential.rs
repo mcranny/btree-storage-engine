@@ -2,7 +2,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use btree_storage_engine::{Engine, MAX_VALUE_SIZE};
+use btree_storage_engine::{Durability, Engine, MAX_VALUE_SIZE};
 use proptest::prelude::*;
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -67,7 +67,7 @@ fn operation_strategy() -> impl Strategy<Value = Op> {
 #[test]
 fn put_get_delete_match_sqlite_after_each_operation() {
     let path = test_path("sqlite-operations");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     let connection = Connection::open_in_memory().unwrap();
     connection
         .execute(
@@ -109,7 +109,7 @@ fn put_get_delete_match_sqlite_after_each_operation() {
 #[test]
 fn range_scan_matches_sqlite() {
     let path = test_path("sqlite-range");
-    let mut engine = Engine::open(&path).unwrap();
+    let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
     let connection = Connection::open_in_memory().unwrap();
     connection
         .execute(
@@ -147,7 +147,7 @@ proptest! {
     ) {
         let path = test_path("sqlite-property");
         let _test_file = TestFile(path.clone());
-        let mut engine = Engine::open(&path).unwrap();
+        let mut engine = Engine::open_with_durability(&path, Durability::Deferred).unwrap();
         let connection = Connection::open_in_memory().unwrap();
         connection
             .execute(
