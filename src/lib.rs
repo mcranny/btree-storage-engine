@@ -1,8 +1,8 @@
-//! Page-oriented storage primitives for a small disk-backed B-tree.
+//! A small, page-oriented, disk-backed B-tree key-value engine.
 //!
-//! The crate is intentionally incomplete while the storage foundation is being
-//! validated. The public database API will be added after page encoding and
-//! allocation are stable.
+//! [`Engine`] stores signed 64-bit keys and byte-string values, with point
+//! lookup, overwrite, rebalancing deletion, inclusive range scans, and clean
+//! close/reopen persistence.
 
 mod engine;
 mod error;

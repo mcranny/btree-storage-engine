@@ -5,8 +5,8 @@ use crate::{Entry, Node, NodeKind, PageId, Pager, Result};
 
 /// A single-process handle to a disk-backed B-tree database.
 ///
-/// The current milestone supports opening, point lookup, and explicit close.
-/// Mutation and range operations are added in subsequent V1 checkpoints.
+/// The engine supports point lookup, insertion, deletion, inclusive range
+/// scans, and clean close/reopen persistence.
 #[derive(Debug)]
 pub struct Engine {
     pager: Pager,
@@ -104,6 +104,40 @@ impl Engine {
         Ok(records)
     }
 
+    /// Deletes the record associated with `key`.
+    ///
+    /// Returns `true` when a record was removed and `false` when the key was
+    /// absent. Before descending through a minimally occupied node, deletion
+    /// borrows from a sibling or merges nodes so every visited child has enough
+    /// records to complete the operation. An empty root is contracted and its
+    /// page is returned to the persistent free list.
+    ///
+    /// # Errors
+    ///
+    /// Returns an I/O, corruption, or structural error if the tree cannot be
+    /// read or rebalanced.
+    pub fn delete(&mut self, key: i64) -> Result<bool> {
+        let Some(root_id) = self.pager.root() else {
+            return Ok(false);
+        };
+
+        let removed = self.delete_from_node(root_id, key)?;
+        let root = self.pager.read_node(root_id)?;
+        if root.entries().is_empty() {
+            if root.kind() == NodeKind::Leaf {
+                self.pager.set_root(None)?;
+            } else {
+                let new_root_id = root.children()[0];
+                let new_root = self.pager.read_node(new_root_id)?;
+                let new_root = Self::copy_node(&new_root, None, None, None)?;
+                self.pager.write_node(new_root_id, &new_root)?;
+                self.pager.set_root(Some(new_root_id))?;
+            }
+            self.pager.release_page(root_id)?;
+        }
+        Ok(removed)
+    }
+
     /// Flushes database metadata and all prior page writes.
     ///
     /// Dropping an engine also attempts a best-effort flush, but callers should
@@ -119,6 +153,243 @@ impl Engine {
     fn insert_non_full(&mut self, page_id: PageId, entry: Entry) -> Result<()> {
         let node = self.pager.read_node(page_id)?;
         self.insert_from_node(page_id, node, entry)
+    }
+
+    fn delete_from_node(&mut self, page_id: PageId, key: i64) -> Result<bool> {
+        let node = self.pager.read_node(page_id)?;
+        match node.entries().binary_search_by_key(&key, Entry::key) {
+            Ok(index) if node.kind() == NodeKind::Leaf => {
+                let mut entries = node.entries().to_vec();
+                entries.remove(index);
+                let updated = Node::new(NodeKind::Leaf, node.parent(), entries, vec![])?;
+                self.pager.write_node(page_id, &updated)?;
+                Ok(true)
+            }
+            Ok(index) => self.delete_internal_entry(page_id, &node, index),
+            Err(_) if node.kind() == NodeKind::Leaf => Ok(false),
+            Err(index) => {
+                let child_id = self.prepare_child_for_delete(page_id, &node, index)?;
+                self.delete_from_node(child_id, key)
+            }
+        }
+    }
+
+    fn delete_internal_entry(
+        &mut self,
+        page_id: PageId,
+        node: &Node,
+        index: usize,
+    ) -> Result<bool> {
+        let left_id = node.children()[index];
+        let right_id = node.children()[index + 1];
+        let left = self.pager.read_node(left_id)?;
+        if left.entries().len() >= MIN_DEGREE {
+            let predecessor = self.extreme_entry(left_id, false)?;
+            let updated = Self::copy_node(
+                node,
+                node.parent(),
+                Some((index, predecessor.clone())),
+                None,
+            )?;
+            self.pager.write_node(page_id, &updated)?;
+            return self.delete_from_node(left_id, predecessor.key());
+        }
+
+        let right = self.pager.read_node(right_id)?;
+        if right.entries().len() >= MIN_DEGREE {
+            let successor = self.extreme_entry(right_id, true)?;
+            let updated =
+                Self::copy_node(node, node.parent(), Some((index, successor.clone())), None)?;
+            self.pager.write_node(page_id, &updated)?;
+            return self.delete_from_node(right_id, successor.key());
+        }
+
+        let key = node.entries()[index].key();
+        let merged_id = self.merge_children(page_id, node, index)?;
+        self.delete_from_node(merged_id, key)
+    }
+
+    fn extreme_entry(&mut self, mut page_id: PageId, minimum: bool) -> Result<Entry> {
+        loop {
+            let node = self.pager.read_node(page_id)?;
+            if node.kind() == NodeKind::Leaf {
+                let entry = if minimum {
+                    node.entries().first()
+                } else {
+                    node.entries().last()
+                };
+                return entry.cloned().ok_or_else(|| {
+                    crate::Error::InvalidNode("non-root leaf is empty during deletion".into())
+                });
+            }
+            page_id = if minimum {
+                node.children()[0]
+            } else {
+                *node.children().last().expect("internal node has a child")
+            };
+        }
+    }
+
+    fn prepare_child_for_delete(
+        &mut self,
+        parent_id: PageId,
+        parent: &Node,
+        child_index: usize,
+    ) -> Result<PageId> {
+        let child_id = parent.children()[child_index];
+        let child = self.pager.read_node(child_id)?;
+        if child.entries().len() >= MIN_DEGREE {
+            return Ok(child_id);
+        }
+
+        if child_index > 0 {
+            let left = self.pager.read_node(parent.children()[child_index - 1])?;
+            if left.entries().len() >= MIN_DEGREE {
+                self.borrow_from_left(parent_id, parent, child_index)?;
+                return Ok(child_id);
+            }
+        }
+        if child_index + 1 < parent.children().len() {
+            let right = self.pager.read_node(parent.children()[child_index + 1])?;
+            if right.entries().len() >= MIN_DEGREE {
+                self.borrow_from_right(parent_id, parent, child_index)?;
+                return Ok(child_id);
+            }
+        }
+
+        if child_index + 1 < parent.children().len() {
+            self.merge_children(parent_id, parent, child_index)
+        } else {
+            self.merge_children(parent_id, parent, child_index - 1)
+        }
+    }
+
+    fn borrow_from_left(
+        &mut self,
+        parent_id: PageId,
+        parent: &Node,
+        child_index: usize,
+    ) -> Result<()> {
+        let left_id = parent.children()[child_index - 1];
+        let child_id = parent.children()[child_index];
+        let left = self.pager.read_node(left_id)?;
+        let child = self.pager.read_node(child_id)?;
+
+        let mut left_entries = left.entries().to_vec();
+        let borrowed = left_entries.pop().expect("lending sibling is nonempty");
+        let mut child_entries = child.entries().to_vec();
+        child_entries.insert(0, parent.entries()[child_index - 1].clone());
+        let mut parent_entries = parent.entries().to_vec();
+        parent_entries[child_index - 1] = borrowed;
+
+        let mut left_children = left.children().to_vec();
+        let mut child_children = child.children().to_vec();
+        if child.kind() == NodeKind::Internal {
+            let moved_child = left_children.pop().expect("internal sibling has a child");
+            child_children.insert(0, moved_child);
+        }
+
+        let left = Node::new(left.kind(), left.parent(), left_entries, left_children)?;
+        let child = Node::new(child.kind(), child.parent(), child_entries, child_children)?;
+        let parent = Node::new(
+            NodeKind::Internal,
+            parent.parent(),
+            parent_entries,
+            parent.children().to_vec(),
+        )?;
+        if child.kind() == NodeKind::Internal {
+            let moved_id = child.children()[0];
+            self.reparent_child(moved_id, child_id)?;
+        }
+        self.pager.write_node(left_id, &left)?;
+        self.pager.write_node(child_id, &child)?;
+        self.pager.write_node(parent_id, &parent)
+    }
+
+    fn borrow_from_right(
+        &mut self,
+        parent_id: PageId,
+        parent: &Node,
+        child_index: usize,
+    ) -> Result<()> {
+        let child_id = parent.children()[child_index];
+        let right_id = parent.children()[child_index + 1];
+        let child = self.pager.read_node(child_id)?;
+        let right = self.pager.read_node(right_id)?;
+
+        let mut right_entries = right.entries().to_vec();
+        let borrowed = right_entries.remove(0);
+        let mut child_entries = child.entries().to_vec();
+        child_entries.push(parent.entries()[child_index].clone());
+        let mut parent_entries = parent.entries().to_vec();
+        parent_entries[child_index] = borrowed;
+
+        let mut child_children = child.children().to_vec();
+        let mut right_children = right.children().to_vec();
+        if child.kind() == NodeKind::Internal {
+            let moved_child = right_children.remove(0);
+            child_children.push(moved_child);
+        }
+
+        let child = Node::new(child.kind(), child.parent(), child_entries, child_children)?;
+        let right = Node::new(right.kind(), right.parent(), right_entries, right_children)?;
+        let parent = Node::new(
+            NodeKind::Internal,
+            parent.parent(),
+            parent_entries,
+            parent.children().to_vec(),
+        )?;
+        if child.kind() == NodeKind::Internal {
+            let moved_id = *child.children().last().expect("internal node has a child");
+            self.reparent_child(moved_id, child_id)?;
+        }
+        self.pager.write_node(child_id, &child)?;
+        self.pager.write_node(right_id, &right)?;
+        self.pager.write_node(parent_id, &parent)
+    }
+
+    fn merge_children(
+        &mut self,
+        parent_id: PageId,
+        parent: &Node,
+        left_index: usize,
+    ) -> Result<PageId> {
+        let left_id = parent.children()[left_index];
+        let right_id = parent.children()[left_index + 1];
+        let left = self.pager.read_node(left_id)?;
+        let right = self.pager.read_node(right_id)?;
+
+        let mut entries = left.entries().to_vec();
+        entries.push(parent.entries()[left_index].clone());
+        entries.extend_from_slice(right.entries());
+        let mut children = left.children().to_vec();
+        children.extend_from_slice(right.children());
+        let merged = Node::new(left.kind(), left.parent(), entries, children)?;
+
+        let mut parent_entries = parent.entries().to_vec();
+        parent_entries.remove(left_index);
+        let mut parent_children = parent.children().to_vec();
+        parent_children.remove(left_index + 1);
+        let updated_parent = Node::new(
+            NodeKind::Internal,
+            parent.parent(),
+            parent_entries,
+            parent_children,
+        )?;
+
+        if merged.kind() == NodeKind::Internal {
+            self.reparent_children(&merged, left_id)?;
+        }
+        self.pager.write_node(left_id, &merged)?;
+        self.pager.write_node(parent_id, &updated_parent)?;
+        self.pager.release_page(right_id)?;
+        Ok(left_id)
+    }
+
+    fn reparent_child(&mut self, child_id: PageId, new_parent: PageId) -> Result<()> {
+        let child = self.pager.read_node(child_id)?;
+        let updated = Self::copy_node(&child, Some(new_parent), None, None)?;
+        self.pager.write_node(child_id, &updated)
     }
 
     fn scan_range(

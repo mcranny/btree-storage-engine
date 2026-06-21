@@ -2,7 +2,7 @@
 
 This document describes file-format version 1. The implementation uses a
 classic B-tree layout in which both leaf and internal nodes store key/value
-records. It does not yet implement the tree algorithms above the pager.
+records.
 
 ## Design constraints
 
@@ -57,6 +57,22 @@ reserved bytes, and a 256-byte value region. Thirteen keys imply minimum degree
 
 Free pages begin with `FREE` and store the next free page ID at offset 8. The
 metadata free-list head makes merged pages reusable without shrinking the file.
+
+## Tree algorithms
+
+Insertion follows the top-down B-tree algorithm: a full root is replaced by a
+new root, and every full child is split before traversal descends into it. The
+median record moves into the parent, leaving two nodes with six records each.
+Duplicate keys overwrite the existing value.
+
+Deletion also rebalances before descent. A child at the six-record minimum
+first borrows a separator through its parent from an adjacent sibling with at
+least seven records. If neither sibling can lend, the child, parent separator,
+and one sibling merge into a single thirteen-record node. Deleting an internal
+record replaces it with its predecessor or successor when that subtree can
+lend; otherwise its two children merge. When the root becomes empty, its only
+child becomes the new root, or the tree becomes empty. Pages removed by merges
+and root contraction are returned to the persistent free list.
 
 ## Durability boundary
 
