@@ -17,5 +17,10 @@ all = "warn"
 pedantic = "warn"
 
 [dev-dependencies]
+criterion = "0.5"
 proptest = "1"
 rusqlite = { version = "0.31", features = ["bundled"] }
+
+[[bench]]
+name = "storage"
+harness = false
