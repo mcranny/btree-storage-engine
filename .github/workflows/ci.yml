@@ -17,4 +17,5 @@ jobs:
           components: clippy,rustfmt
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --all-features -- -D warnings
+      # rusqlite's bundled feature compiles SQLite for the differential tests.
       - run: cargo test --all-targets --all-features

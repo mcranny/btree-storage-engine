@@ -81,6 +81,14 @@ best-effort `drop`. Clean close/reopen is supported. There is deliberately no
 atomic commit protocol: power loss between related page writes can leave an
 inconsistent file. WAL and crash recovery are outside v1.
 
+## Validation strategy
+
+Deterministic operation tests compare the engine with an in-memory ordered map,
+while SQLite differential tests exercise the same operations and range queries
+against an independent database implementation. Property-based tests generate
+operation sequences across the full key and value domains and use proptest to
+shrink any discrepancy to a smaller reproducible case.
+
 ## References
 
 - Alex Petrov, *Database Internals*, O'Reilly Media, 2019.
